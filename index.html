@@ -1,0 +1,1503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GUOA Interactive Map</title>
+  <style>
+    /* ===== Variables thème ===== */
+    :root {
+      --bg-panel: rgba(15, 20, 28, 0.88);
+      --bg-panel-hover: rgba(35, 42, 52, 0.92);
+      --bg-btn: rgba(255, 255, 255, 0.05);
+      --bg-btn-hover: rgba(255, 255, 255, 0.12);
+      --border: rgba(255, 255, 255, 0.1);
+      --border-soft: rgba(255, 255, 255, 0.08);
+      --text: #e0e0e0;
+      --text-muted: rgba(224, 224, 224, 0.6);
+      --accent-bg: rgba(220, 38, 38, 0.3);
+      --accent-border: rgba(220, 38, 38, 0.75);
+      --accent-solid: rgba(220, 38, 38, 0.85);
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { font-size: 25px; }
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #0a0e14;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: var(--text);
+    }
+
+    /* ===== Carte ===== */
+    #map-container {
+      position: absolute; inset: 0;
+      cursor: grab; overflow: hidden;
+    }
+    #map-container.dragging { cursor: grabbing; }
+    #map-container.measuring { cursor: crosshair; }
+    #map-wrapper {
+      position: absolute; top: 0; left: 0;
+      width: 12500px; height: 12500px;
+      transform-origin: 0 0;
+      will-change: transform;
+      background: #0a0e14;
+    }
+    #map-wrapper img, #map-wrapper object {
+      display: block;
+      position: absolute; top: 0; left: 0;
+      width: 12500px; height: 12500px;
+      pointer-events: none;
+      user-select: none;
+    }
+    #satellite.hidden { display: none; }
+
+    /* SVG overlay pour les mesures (par-dessus tout) */
+    #measure-overlay {
+      position: absolute;
+      top: 0; left: 0;
+      width: 12500px; height: 12500px;
+      pointer-events: none;
+    }
+    #measure-overlay .measure-line,
+    #measure-overlay .measure-point {
+      vector-effect: non-scaling-stroke;
+    }
+    #measure-overlay .measure-line {
+      stroke: rgba(220, 38, 38, 0.95);
+      stroke-width: 4;
+      stroke-linecap: round;
+      fill: none;
+    }
+    #measure-overlay .measure-point {
+      fill: rgba(220, 38, 38, 0.95);
+      stroke: #fff;
+      stroke-width: 2;
+    }
+
+    /* ===== Panels génériques ===== */
+    .panel {
+      background: var(--bg-panel);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 0.3rem;
+    }
+
+    /* ===== UI hide ===== */
+    #ui-overlay { transition: opacity 0.25s; }
+    #ui-overlay.hidden { opacity: 0; pointer-events: none; }
+
+    /* ===== Titre ===== */
+    #title {
+      position: fixed;
+      top: 1rem; left: 1rem;
+      padding: 0.6rem 0.9rem;
+      z-index: 100;
+      display: flex; align-items: center;
+      gap: 0.6rem;
+    }
+    #title-logo {
+      width: 1.8rem; height: 1.8rem;
+      object-fit: contain;
+      flex-shrink: 0;
+      border-radius: 0.2rem;
+    }
+    #title-text h1 {
+      font-size: 0.9rem; font-weight: 600;
+      letter-spacing: 0.08em;
+      white-space: nowrap;
+    }
+    #title-text .subtitle {
+      font-size: 0.55rem;
+      color: var(--text-muted);
+      letter-spacing: 0.12em;
+      margin-top: 0.1rem;
+    }
+
+    /* ===== Settings (top-right) ===== */
+    #settings { position: fixed; top: 1rem; right: 1rem; z-index: 100; }
+    #settings-toggle {
+      background: var(--bg-panel);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 0.3rem;
+      padding: 0.55rem 0.7rem;
+      cursor: pointer;
+      color: var(--text);
+      display: flex; align-items: center; gap: 0.4rem;
+      font-size: 0.6rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      transition: background 0.15s;
+    }
+    #settings-toggle:hover { background: var(--bg-panel-hover); }
+    #settings-toggle svg { width: 0.85rem; height: 0.85rem; stroke: var(--text); }
+
+    #settings-panel {
+      position: absolute;
+      top: calc(100% + 0.4rem);
+      right: 0;
+      width: 16rem;
+      padding: 0.4rem 0;
+      display: none;
+      max-height: 80vh;
+      overflow-y: auto;
+    }
+    #settings-panel.open { display: block; }
+
+    .setting-section { padding: 0.5rem 0.9rem; }
+    .setting-section + .setting-section {
+      border-top: 1px solid var(--border-soft);
+    }
+    .setting-label {
+      font-size: 0.5rem;
+      letter-spacing: 0.15em;
+      color: var(--text-muted);
+      margin-bottom: 0.4rem;
+      text-transform: uppercase;
+    }
+
+    /* ===== Boutons ===== */
+    .btn-group { display: flex; gap: 0.25rem; }
+    .btn-group .btn { flex: 1; }
+    .btn {
+      background: var(--bg-btn);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.4rem 0.6rem;
+      border-radius: 0.2rem;
+      cursor: pointer;
+      font-size: 0.55rem;
+      letter-spacing: 0.04em;
+      transition: all 0.15s;
+      font-family: inherit;
+    }
+    .btn:hover { background: var(--bg-btn-hover); }
+    .btn.active {
+      background: var(--accent-bg);
+      border-color: var(--accent-border);
+    }
+    .btn-full { width: 100%; text-align: left; padding: 0.5rem 0.7rem; font-size: 0.6rem; }
+
+    /* ===== Switches ===== */
+    .switch-row {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 0.6rem; gap: 0.8rem;
+    }
+    .switch {
+      position: relative;
+      width: 1.8rem; height: 0.9rem;
+      background: var(--bg-btn);
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      flex-shrink: 0;
+    }
+    .switch::after {
+      content: '';
+      position: absolute;
+      top: 0.05rem; left: 0.1rem;
+      width: 0.7rem; height: 0.7rem;
+      background: var(--text);
+      border-radius: 50%;
+      transition: transform 0.18s;
+    }
+    .switch.on { background: var(--accent-bg); border-color: var(--accent-border); }
+    .switch.on::after { transform: translateX(0.85rem); background: var(--accent-solid); }
+
+    /* ===== HUD bas ===== */
+    #hud-bottom {
+      position: fixed;
+      bottom: 1rem; left: 1rem;
+      display: flex;
+      gap: 0.5rem;
+      z-index: 100;
+    }
+    #hud-info {
+      position: fixed;
+      bottom: 1rem; right: 1rem;
+      display: flex;
+      gap: 0.5rem;
+      z-index: 100;
+    }
+    .hud-item {
+      padding: 0.45rem 0.8rem;
+      font-size: 0.55rem;
+      letter-spacing: 0.08em;
+      color: var(--text);
+      display: flex; align-items: center;
+    }
+    .hud-item .label { color: var(--text-muted); margin-right: 0.5rem; }
+    #coords-display { display: none; }
+    #coords-display.visible { display: flex; }
+
+    .hud-btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-panel);
+      backdrop-filter: blur(12px);
+      transition: background 0.15s;
+      border-radius: 0.3rem;
+      font-family: inherit;
+    }
+    .hud-btn:hover { background: var(--bg-panel-hover); }
+    .hud-btn.active {
+      background: var(--accent-bg);
+      border-color: var(--accent-border);
+    }
+    .hud-btn svg { width: 0.85rem; height: 0.85rem; stroke: var(--text); fill: none; stroke-width: 2; margin-right: 0.4rem; }
+
+    /* ===== Ruler floating window ===== */
+    #ruler-window {
+      position: fixed;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 14rem;
+      z-index: 150;
+      display: none;
+      user-select: none;
+    }
+    #ruler-window.visible { display: block; }
+    #ruler-header {
+      padding: 0.5rem 0.7rem;
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid var(--border-soft);
+      cursor: move;
+    }
+    #ruler-title {
+      font-size: 0.6rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    #ruler-close {
+      background: none; border: none; color: var(--text);
+      cursor: pointer; font-size: 0.8rem;
+      padding: 0 0.3rem; line-height: 1;
+    }
+    #ruler-close:hover { color: var(--accent-solid); }
+    #ruler-body { padding: 0.7rem; }
+    .ruler-row {
+      display: flex; justify-content: space-between;
+      font-size: 0.58rem;
+      margin-bottom: 0.4rem;
+    }
+    .ruler-row .lbl { color: var(--text-muted); }
+    .ruler-row .val { font-weight: 600; }
+    .ruler-divider {
+      height: 1px;
+      background: var(--border-soft);
+      margin: 0.5rem 0;
+    }
+    .ruler-vehicle-row {
+      margin-bottom: 0.5rem;
+    }
+    #ruler-window .btn {
+      padding: 0.3rem 0.45rem;
+      font-size: 0.5rem;
+    }
+    .ruler-buttons {
+      display: flex; gap: 0.3rem;
+      margin-top: 0.6rem;
+    }
+    .ruler-buttons .btn { flex: 1; text-align: center; }
+
+    /* ===== Sidebar marqueurs ===== */
+    #sidebar {
+      position: fixed;
+      left: 1rem;
+      width: var(--sidebar-width, 20rem);
+      height: auto;
+      max-height: var(--sidebar-max-height, calc(100vh - 8rem));
+      z-index: 100;
+      display: flex; flex-direction: column;
+      transition: transform 0.25s ease, opacity 0.2s ease;
+    }
+    #sidebar.hidden {
+      transform: translateX(calc(-100% - 1rem));
+      opacity: 0;
+      pointer-events: none;
+    }
+    #sidebar-header {
+      padding: 0.5rem 0.9rem;
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid var(--border-soft);
+      flex-shrink: 0;
+    }
+    #sidebar-title {
+      font-size: 0.6rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    #sidebar-close {
+      background: none; border: none; color: var(--text);
+      cursor: pointer; font-size: 0.8rem;
+      padding: 0 0.3rem; line-height: 1;
+    }
+    #sidebar-close:hover { color: var(--accent-solid); }
+    #sidebar-content {
+      flex: 0 1 auto;
+      overflow-y: auto;
+      min-height: 0;
+      padding-bottom: 0;
+    }
+    #sidebar-content::-webkit-scrollbar { width: 6px; }
+    #sidebar-content::-webkit-scrollbar-track { background: transparent; }
+    #sidebar-content::-webkit-scrollbar-thumb {
+      background: var(--bg-btn-hover);
+      border-radius: 3px;
+    }
+
+    #sidebar-content > .cat { border-bottom: 1px solid var(--border-soft); }
+    #sidebar-content > .cat:last-child { border-bottom: none; }
+    .subcat { border-bottom: none; margin-bottom: 0; }
+    .cat-header {
+      min-height: 1.8rem;
+      padding: 0 0.7rem 0 0.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.12s;
+    }
+    .cat-header:hover { background: var(--bg-btn); }
+    .cat-arrow {
+      width: 0.6rem; height: 0.6rem;
+      flex-shrink: 0;
+      color: var(--text-muted);
+      transition: transform 0.15s;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .cat.collapsed .cat-arrow { transform: rotate(-90deg); }
+    .cat-arrow svg { width: 100%; height: 100%; stroke: currentColor; fill: none; stroke-width: 2.5; }
+    .cat-name {
+      flex: 1;
+      font-size: 0.55rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text);
+      line-height: 1;
+      display: flex;
+      align-items: center;
+    }
+    .cat-body { display: block; padding-bottom: 0; }
+    .cat.collapsed .cat-body { display: none; }
+    /* Padding bas uniquement sur les cat-body de niveau 1 (pas les subcats) */
+    #sidebar-content > .cat > .cat-body { padding-bottom: 0; }
+
+    .subcat-name { font-size: 0.5rem; color: var(--text-muted); }
+    .subcat .cat-header { min-height: 1.45rem; padding-left: 1.5rem; }
+
+    .marker-row {
+      min-height: 1.45rem;
+      padding: 0 0.7rem 0 1.9rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.12s;
+    }
+    .subcat .marker-row { padding-left: 2.4rem; }
+    .marker-row:hover { background: var(--bg-btn); }
+    .marker-name {
+      flex: 1;
+      font-size: 0.55rem;
+      color: var(--text);
+      line-height: 1;
+      display: flex;
+      align-items: center;
+    }
+    .marker-icon {
+      width: var(--marker-icon-size, 0.75rem); height: var(--marker-icon-size, 0.75rem);
+      flex-shrink: 0;
+      border-radius: 50%;
+      background: var(--bg-btn-hover);
+      border: 1px solid var(--border);
+    }
+
+    /* Switch compact pour la sidebar */
+    .switch-sm {
+      position: relative;
+      width: 1.4rem; height: 0.75rem;
+      background: var(--bg-btn);
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      flex-shrink: 0;
+    }
+    .switch-sm::after {
+      content: '';
+      position: absolute;
+      top: 0.04rem; left: 0.07rem;
+      width: 0.55rem; height: 0.55rem;
+      background: var(--text);
+      border-radius: 50%;
+      transition: transform 0.18s;
+    }
+    .switch-sm.on { background: var(--accent-bg); border-color: var(--accent-border); }
+    .switch-sm.on::after { transform: translateX(0.6rem); background: var(--accent-solid); }
+
+
+
+    /* ===== Slider réglages ===== */
+    .range-row {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+    }
+    .range-row input[type="range"] {
+      flex: 1;
+      cursor: pointer;
+      accent-color: rgba(220, 38, 38, 0.85);
+    }
+    .range-value {
+      min-width: 2.2rem;
+      text-align: right;
+      font-size: 0.5rem;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+    }
+
+    /* ===== Notification ===== */
+    #notification {
+      position: fixed;
+      top: 40%; left: 50%;
+      transform: translate(-50%, -50%);
+      padding: 0.8rem 1.4rem;
+      font-size: 0.65rem;
+      letter-spacing: 0.08em;
+      z-index: 200;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s;
+      white-space: nowrap;
+    }
+    #notification.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="map-container">
+    <div id="map-wrapper">
+      <img id="satellite" src="satellite.webp" alt="">
+      <object id="roads" data="GUOA_Roadmap_PROD.svg" type="image/svg+xml"></object>
+      <svg id="measure-overlay" viewBox="0 0 12500 12500" xmlns="http://www.w3.org/2000/svg">
+        <polyline id="measure-polyline" class="measure-line" points=""></polyline>
+        <g id="measure-points"></g>
+      </svg>
+    </div>
+  </div>
+
+  <div id="ui-overlay">
+    <div id="title" class="panel">
+      <img id="title-logo" src="logo.png" alt="" onerror="this.style.display='none'">
+      <div id="title-text">
+        <h1>GRAND UTOPIA OF AMERICA</h1>
+        <div class="subtitle" data-i18n="subtitle">INTERACTIVE MAP</div>
+      </div>
+    </div>
+
+    <div id="settings">
+      <button id="settings-toggle" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span data-i18n="settings">Settings</span>
+      </button>
+
+      <div id="settings-panel" class="panel">
+        <div class="setting-section">
+          <div class="setting-label" data-i18n="language">Language</div>
+          <div class="btn-group">
+            <button id="lang-en" class="btn active" type="button">EN</button>
+            <button id="lang-fr" class="btn" type="button">FR</button>
+          </div>
+        </div>
+        <div class="setting-section">
+          <div class="setting-label" data-i18n="units">Units</div>
+          <div class="btn-group">
+            <button id="units-metric" class="btn active" type="button" data-i18n="metric">Metric</button>
+            <button id="units-imperial" class="btn" type="button" data-i18n="imperial">Imperial</button>
+          </div>
+        </div>
+        <div class="setting-section">
+          <div class="setting-label" data-i18n="markerSize">Marker size</div>
+          <div class="range-row">
+            <input id="marker-size" type="range" min="0.55" max="1.25" step="0.05" value="0.75">
+            <span id="marker-size-value" class="range-value">100%</span>
+          </div>
+        </div>
+        <div class="setting-section">
+          <div class="switch-row">
+            <span data-i18n="satellite">Satellite</span>
+            <div id="toggle-satellite" class="switch on"></div>
+          </div>
+        </div>
+        <div class="setting-section">
+          <div class="switch-row">
+            <span data-i18n="showCoords">Show coordinates</span>
+            <div id="toggle-coords" class="switch"></div>
+          </div>
+        </div>
+        <div class="setting-section">
+          <div class="switch-row">
+            <span data-i18n="fullscreen">Fullscreen</span>
+            <div id="toggle-fullscreen" class="switch"></div>
+          </div>
+        </div>
+        <div class="setting-section">
+          <button id="btn-reset" class="btn btn-full" type="button" data-i18n="resetView">Reset view</button>
+        </div>
+        <div class="setting-section">
+          <button id="btn-hide-ui" class="btn btn-full" type="button" data-i18n="hideUI">Hide interface (H)</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="hud-bottom">
+      <button id="btn-markers" class="hud-item hud-btn" type="button">
+        <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 21s-7-7.5-7-12a7 7 0 0 1 14 0c0 4.5-7 12-7 12z"/>
+          <circle cx="12" cy="9" r="2.5"/>
+        </svg>
+        <span data-i18n="markers">Markers</span>
+      </button>
+      <button id="btn-ruler" class="hud-item hud-btn" type="button">
+        <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 15l6-6 4 4 8-8"/>
+          <circle cx="3" cy="15" r="1.5"/>
+          <circle cx="9" cy="9" r="1.5"/>
+          <circle cx="13" cy="13" r="1.5"/>
+          <circle cx="21" cy="5" r="1.5"/>
+        </svg>
+        <span data-i18n="ruler">Ruler</span>
+      </button>
+    </div>
+
+    <div id="hud-info">
+      <div class="hud-item panel">
+        <span class="label" data-i18n="zoom">ZOOM</span>
+        <span id="zoom-value">8%</span>
+      </div>
+      <div id="coords-display" class="hud-item panel">
+        <span class="label">X,Y</span>
+        <span id="coords-value">0, 0</span>
+      </div>
+    </div>
+
+    <aside id="sidebar" class="panel">
+      <div id="sidebar-header">
+        <div id="sidebar-title" data-i18n="markers">Markers</div>
+        <button id="sidebar-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="sidebar-content">
+
+        <div class="cat" data-cat="admin">
+          <div class="cat-header">
+            <span class="cat-arrow"><svg viewBox="0 0 12 12"><polyline points="2,4 6,8 10,4"/></svg></span>
+            <span class="cat-name" data-i18n="sectionAdmin">Administrative</span>
+            <span class="switch-sm" data-master="admin"></span>
+          </div>
+          <div class="cat-body">
+
+            <div class="cat subcat collapsed" data-cat="admin-counties">
+              <div class="cat-header">
+                <span class="cat-arrow"><svg viewBox="0 0 12 12"><polyline points="2,4 6,8 10,4"/></svg></span>
+                <span class="cat-name subcat-name" data-i18n="subCounties">Counties</span>
+                <span class="switch-sm" data-master="admin-counties"></span>
+              </div>
+              <div class="cat-body">
+                <div class="marker-row" data-marker="county-lochburn">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="lochburnCounty">Lochburn County</span>
+                  <span class="switch-sm" data-marker-switch="county-lochburn"></span>
+                </div>
+                <div class="marker-row" data-marker="county-aelford">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="aelfordCounty">Aelford County</span>
+                  <span class="switch-sm" data-marker-switch="county-aelford"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="cat subcat collapsed" data-cat="admin-places">
+              <div class="cat-header">
+                <span class="cat-arrow"><svg viewBox="0 0 12 12"><polyline points="2,4 6,8 10,4"/></svg></span>
+                <span class="cat-name subcat-name" data-i18n="subPlaces">Places</span>
+                <span class="switch-sm" data-master="admin-places"></span>
+              </div>
+              <div class="cat-body">
+                <div class="marker-row" data-marker="cities">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="cities">Cities</span>
+                  <span class="switch-sm" data-marker-switch="cities"></span>
+                </div>
+                <div class="marker-row" data-marker="villages">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="villages">Villages</span>
+                  <span class="switch-sm" data-marker-switch="villages"></span>
+                </div>
+                <div class="marker-row" data-marker="hamlets">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="hamlets">Hamlets</span>
+                  <span class="switch-sm" data-marker-switch="hamlets"></span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <div class="cat" data-cat="mobility">
+          <div class="cat-header">
+            <span class="cat-arrow"><svg viewBox="0 0 12 12"><polyline points="2,4 6,8 10,4"/></svg></span>
+            <span class="cat-name" data-i18n="sectionMobility">Mobility Network</span>
+            <span class="switch-sm" data-master="mobility"></span>
+          </div>
+          <div class="cat-body">
+            <div class="marker-row" data-marker="roads">
+              <span class="marker-icon"></span>
+              <span class="marker-name" data-i18n="roads">Roads</span>
+              <span class="switch-sm" data-marker-switch="roads"></span>
+            </div>
+            <div class="marker-row" data-marker="ferry-routes">
+              <span class="marker-icon"></span>
+              <span class="marker-name" data-i18n="ferryRoutes">Ferry routes</span>
+              <span class="switch-sm" data-marker-switch="ferry-routes"></span>
+            </div>
+            <div class="marker-row" data-marker="ferry-ports">
+              <span class="marker-icon"></span>
+              <span class="marker-name" data-i18n="ferryPorts">Ferry ports</span>
+              <span class="switch-sm" data-marker-switch="ferry-ports"></span>
+            </div>
+            <div class="marker-row" data-marker="bridges-tunnels">
+              <span class="marker-icon"></span>
+              <span class="marker-name" data-i18n="bridgesAndTunnels">Bridges & tunnels</span>
+              <span class="switch-sm" data-marker-switch="bridges-tunnels"></span>
+            </div>
+            <div class="marker-row" data-marker="airports">
+              <span class="marker-icon"></span>
+              <span class="marker-name" data-i18n="airports">Airports</span>
+              <span class="switch-sm" data-marker-switch="airports"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="cat" data-cat="poi">
+          <div class="cat-header">
+            <span class="cat-arrow"><svg viewBox="0 0 12 12"><polyline points="2,4 6,8 10,4"/></svg></span>
+            <span class="cat-name" data-i18n="sectionPOI">Points of interest</span>
+            <span class="switch-sm" data-master="poi"></span>
+          </div>
+          <div class="cat-body">
+
+            <div class="cat subcat collapsed" data-cat="poi-tourism">
+              <div class="cat-header">
+                <span class="cat-arrow"><svg viewBox="0 0 12 12"><polyline points="2,4 6,8 10,4"/></svg></span>
+                <span class="cat-name subcat-name" data-i18n="subTouristic">Tourism</span>
+                <span class="switch-sm" data-master="poi-tourism"></span>
+              </div>
+              <div class="cat-body">
+                <div class="marker-row" data-marker="monuments">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="monuments">Monuments</span>
+                  <span class="switch-sm" data-marker-switch="monuments"></span>
+                </div>
+                <div class="marker-row" data-marker="viewpoints">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="viewpoints">Scenic viewpoints</span>
+                  <span class="switch-sm" data-marker-switch="viewpoints"></span>
+                </div>
+                <div class="marker-row" data-marker="cinematic">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="cinematicSpots">Cinematic spots</span>
+                  <span class="switch-sm" data-marker-switch="cinematic"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="cat subcat collapsed" data-cat="poi-services">
+              <div class="cat-header">
+                <span class="cat-arrow"><svg viewBox="0 0 12 12"><polyline points="2,4 6,8 10,4"/></svg></span>
+                <span class="cat-name subcat-name" data-i18n="subServices">Services</span>
+                <span class="switch-sm" data-master="poi-services"></span>
+              </div>
+              <div class="cat-body">
+                <div class="marker-row" data-marker="gas-stations">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="gasStations">Gas stations</span>
+                  <span class="switch-sm" data-marker-switch="gas-stations"></span>
+                </div>
+                <div class="marker-row" data-marker="rest-areas">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="restAreas">Rest areas</span>
+                  <span class="switch-sm" data-marker-switch="rest-areas"></span>
+                </div>
+                <div class="marker-row" data-marker="repair-shops">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="repairShops">Repair shops</span>
+                  <span class="switch-sm" data-marker-switch="repair-shops"></span>
+                </div>
+                <div class="marker-row" data-marker="garages">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="garages">Purchasable garages</span>
+                  <span class="switch-sm" data-marker-switch="garages"></span>
+                </div>
+                <div class="marker-row" data-marker="recruitment">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="recruitmentAgencies">Recruitment agencies</span>
+                  <span class="switch-sm" data-marker-switch="recruitment"></span>
+                </div>
+                <div class="marker-row" data-marker="truck-dealers">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="truckDealers">Truck dealers</span>
+                  <span class="switch-sm" data-marker-switch="truck-dealers"></span>
+                </div>
+
+              </div>
+            </div>
+
+
+            <div class="cat subcat collapsed" data-cat="poi-businesses">
+              <div class="cat-header">
+                <span class="cat-arrow"><svg viewBox="0 0 12 12"><polyline points="2,4 6,8 10,4"/></svg></span>
+                <span class="cat-name subcat-name" data-i18n="businesses">Businesses</span>
+                <span class="switch-sm" data-master="poi-businesses"></span>
+              </div>
+              <div class="cat-body">
+                <div class="marker-row" data-marker="vtc-depots">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="vtcDepots">VTC depots</span>
+                  <span class="switch-sm" data-marker-switch="vtc-depots"></span>
+                </div>
+                <div class="marker-row" data-marker="businesses">
+                  <span class="marker-icon"></span>
+                  <span class="marker-name" data-i18n="businesses">Notable businesses</span>
+                  <span class="switch-sm" data-marker-switch="businesses"></span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+      </div>
+    </aside>
+  </div>
+
+  <div id="ruler-window" class="panel">
+    <div id="ruler-header">
+      <div id="ruler-title" data-i18n="rulerTitle">Ruler</div>
+      <button id="ruler-close" type="button">✕</button>
+    </div>
+    <div id="ruler-body">
+      <div class="ruler-vehicle-row">
+        <div class="setting-label" data-i18n="vehicle">Vehicle type</div>
+        <div class="btn-group">
+          <button id="vehicle-truck" class="btn active" type="button" data-i18n="truck">Truck</button>
+          <button id="vehicle-car" class="btn" type="button" data-i18n="car">Car</button>
+        </div>
+      </div>
+      <div class="ruler-divider"></div>
+      <div class="ruler-row">
+        <span class="lbl" data-i18n="rulerPoints">Points</span>
+        <span class="val" id="ruler-points-count">0</span>
+      </div>
+      <div class="ruler-row">
+        <span class="lbl" data-i18n="rulerLastSeg">Last segment</span>
+        <span class="val" id="ruler-last-seg">—</span>
+      </div>
+      <div class="ruler-row">
+        <span class="lbl" data-i18n="rulerTotal">Total distance</span>
+        <span class="val" id="ruler-total">—</span>
+      </div>
+      <div class="ruler-row">
+        <span class="lbl" data-i18n="rulerTime">Estimated time</span>
+        <span class="val" id="ruler-time">—</span>
+      </div>
+      <div class="ruler-buttons">
+        <button id="ruler-undo" class="btn" type="button" data-i18n="rulerUndo">Undo</button>
+        <button id="ruler-clear" class="btn" type="button" data-i18n="rulerClear">Clear</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="notification" class="panel"></div>
+
+  <script>
+    /* ===== Traductions ===== */
+    const TRANSLATIONS = {
+      en: {
+        subtitle: 'INTERACTIVE MAP', settings: 'Settings', satellite: 'Satellite',
+        language: 'Language', units: 'Units', metric: 'Metric', imperial: 'Imperial',
+        markerSize: 'Marker size', small: 'Small', medium: 'Medium', large: 'Large',
+        showCoords: 'Show coordinates', fullscreen: 'Fullscreen',
+        resetView: 'Reset view', hideUI: 'Hide interface (H)',
+        zoom: 'ZOOM', uiHidden: 'Press H to show interface',
+        ruler: 'Ruler', rulerTitle: 'Ruler',
+        vehicle: 'Vehicle type', truck: 'Truck', car: 'Car',
+        rulerPoints: 'Points', rulerLastSeg: 'Last segment',
+        rulerTotal: 'Total distance', rulerTime: 'Estimated time',
+        rulerUndo: 'Undo', rulerClear: 'Clear',
+        markers: 'Markers',
+        sectionAdmin: 'Administrative', sectionMobility: 'Mobility Network', sectionPOI: 'Points of interest', sectionGeo: 'Geography',
+        subTouristic: 'Tourism', subServices: 'Services', subInfo: 'Informational',
+        subCounties: 'Counties', subPlaces: 'Places', roads: 'Roads', ferryRoutes: 'Ferry routes', ferryPorts: 'Ferry ports',
+        countyBoundaries: 'Counties', lochburnCounty: 'Lochburn', aelfordCounty: 'Aelford',
+        cities: 'Cities', villages: 'Villages', hamlets: 'Hamlets',
+        monuments: 'Monuments', viewpoints: 'Scenic viewpoints', cinematicSpots: 'Cinematic spots',
+        gasStations: 'Gas stations', restAreas: 'Rest areas', repairShops: 'Repair shops',
+        garages: 'Purchasable garages', recruitmentAgencies: 'Recruitment agencies',
+        truckDealers: 'Truck dealers', vtcDepots: 'VTC depots',
+        airports: 'Airports', portsAndFerries: 'Ports & ferries',
+        bridgesAndTunnels: 'Bridges & tunnels', businesses: 'Notable businesses',
+        naturalSites: 'Natural sites', islands: 'Islands', rivers: 'Rivers', summits: 'Summits', bays: 'Bays'
+      },
+      fr: {
+        subtitle: 'CARTE INTERACTIVE', settings: 'Réglages', satellite: 'Satellite',
+        language: 'Langue', units: 'Unités', metric: 'Métrique', imperial: 'Impérial',
+        markerSize: 'Taille des marqueurs', small: 'Petit', medium: 'Moyen', large: 'Grand',
+        showCoords: 'Afficher les coordonnées', fullscreen: 'Plein écran',
+        resetView: 'Réinitialiser la vue', hideUI: 'Masquer l\'interface (H)',
+        zoom: 'ZOOM', uiHidden: 'Appuyez sur H pour afficher l\'interface',
+        ruler: 'Règle', rulerTitle: 'Règle',
+        vehicle: 'Type de véhicule', truck: 'Camion', car: 'Voiture',
+        rulerPoints: 'Points', rulerLastSeg: 'Dernier segment',
+        rulerTotal: 'Distance totale', rulerTime: 'Temps estimé',
+        rulerUndo: 'Annuler', rulerClear: 'Effacer',
+        markers: 'Marqueurs',
+        sectionAdmin: 'Administratif', sectionMobility: 'Réseau de mobilité', sectionPOI: 'Points d\'intérêt', sectionGeo: 'Géographie',
+        subTouristic: 'Touristique', subServices: 'Services', subInfo: 'Informatif',
+        subCounties: 'Comtés', subPlaces: 'Lieux', roads: 'Routes', ferryRoutes: 'Lignes de ferry', ferryPorts: 'Ports ferry',
+        countyBoundaries: 'Comtés', lochburnCounty: 'Lochburn', aelfordCounty: 'Aelford',
+        cities: 'Villes', villages: 'Villages', hamlets: 'Lieux-dits',
+        monuments: 'Monuments', viewpoints: 'Points de vue panoramiques', cinematicSpots: 'Points cinématiques',
+        gasStations: 'Stations-service', restAreas: 'Aires de repos', repairShops: 'Ateliers de réparation',
+        garages: 'Garages achetables', recruitmentAgencies: 'Agences de recrutement',
+        truckDealers: 'Concessionnaires camion', vtcDepots: 'Dépôts VTC',
+        airports: 'Aéroports', portsAndFerries: 'Ports & ferries',
+        bridgesAndTunnels: 'Ponts & tunnels', businesses: 'Entreprises notables',
+        naturalSites: 'Sites naturels', islands: 'Îles', rivers: 'Rivières', summits: 'Sommets', bays: 'Baies'
+      }
+    };
+    let currentLang = 'en';
+    function t(key) { return TRANSLATIONS[currentLang][key] || key; }
+    function applyTranslations(lang) {
+      currentLang = lang;
+      const dict = TRANSLATIONS[lang];
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+      });
+      document.documentElement.lang = lang;
+      updateRulerDisplay();
+    }
+
+    /* ===== Constantes carte ===== */
+    const MAP_SIZE = 12500;
+    const KM_PER_UNIT = 200 / MAP_SIZE; // 200km = 12500 units
+    const MAX_SCALE = 5;
+    const VEHICLE_SPEEDS = { truck: 70, car: 90 }; // km/h
+
+    /* ===== Carte ===== */
+    const container = document.getElementById('map-container');
+    const wrapper = document.getElementById('map-wrapper');
+    const zoomValue = document.getElementById('zoom-value');
+    const coordsValue = document.getElementById('coords-value');
+    const coordsDisplay = document.getElementById('coords-display');
+    const satelliteImg = document.getElementById('satellite');
+
+    let scale = 0.1;
+    let translateX = 0, translateY = 0;
+    let isDragging = false, lastX = 0, lastY = 0;
+    let mouseDownPos = null; // pour distinguer clic vs drag
+
+    function getMinScale() {
+      return Math.max(window.innerWidth / MAP_SIZE, window.innerHeight / MAP_SIZE);
+    }
+    function clampTranslate() {
+      const mapDisplay = MAP_SIZE * scale;
+      const minTX = window.innerWidth - mapDisplay;
+      const minTY = window.innerHeight - mapDisplay;
+      if (mapDisplay >= window.innerWidth) translateX = Math.min(0, Math.max(minTX, translateX));
+      else translateX = (window.innerWidth - mapDisplay) / 2;
+      if (mapDisplay >= window.innerHeight) translateY = Math.min(0, Math.max(minTY, translateY));
+      else translateY = (window.innerHeight - mapDisplay) / 2;
+    }
+    const roadsObj = document.getElementById('roads');
+    let originalStrokes = null; // { element, originalWidth }[]
+
+    function initStrokeWidths() {
+      const svgDoc = roadsObj.contentDocument;
+      if (!svgDoc) return;
+      const els = svgDoc.querySelectorAll('path, line, polyline, rect, circle');
+      originalStrokes = [];
+      els.forEach(el => {
+        const sw = parseFloat(el.style.strokeWidth);
+        if (sw > 0) originalStrokes.push({ el, sw });
+      });
+    }
+
+    function updateStrokeWidth() {
+      if (!originalStrokes) return;
+      const multiplier = scale >= 2.5 ? 1 : Math.min(2.5 / scale, 3) * (0.6 + 0.4 * (scale / 2.5));
+      originalStrokes.forEach(({ el, sw }) => {
+        el.style.strokeWidth = (sw * multiplier).toFixed(4);
+      });
+    }
+
+    roadsObj.addEventListener('load', () => {
+      initStrokeWidths();
+      updateStrokeWidth();
+      applyAllSvgLayerStates();
+    });
+
+    function updateTransform() {
+      clampTranslate();
+      wrapper.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`;
+      zoomValue.textContent = `${Math.round(scale * 100)}%`;
+      const r = 8 / scale;
+      document.querySelectorAll('#measure-points circle').forEach(c => c.setAttribute('r', r));
+      updateStrokeWidth();
+    }
+    function resetView() {
+      scale = getMinScale();
+      const mapDisplay = MAP_SIZE * scale;
+      translateX = (window.innerWidth - mapDisplay) / 2;
+      translateY = (window.innerHeight - mapDisplay) / 2;
+      updateTransform();
+    }
+    resetView();
+
+    /* Conversion coordonnées écran → coordonnées carte */
+    function screenToMap(clientX, clientY) {
+      return {
+        x: (clientX - translateX) / scale,
+        y: (clientY - translateY) / scale
+      };
+    }
+
+    const settingsEl = document.getElementById('settings');
+    const titleEl = document.getElementById('title');
+    const hudEl = document.getElementById('hud-bottom');
+    const hudInfoEl = document.getElementById('hud-info');
+    const rulerWindowEl = document.getElementById('ruler-window');
+    const sidebarEl = document.getElementById('sidebar');
+    function isUI(target) {
+      return settingsEl.contains(target) || titleEl.contains(target)
+          || hudEl.contains(target) || hudInfoEl.contains(target)
+          || rulerWindowEl.contains(target) || sidebarEl.contains(target);
+    }
+
+    container.addEventListener('mousedown', (e) => {
+      if (isUI(e.target)) return;
+      isDragging = true;
+      mouseDownPos = { x: e.clientX, y: e.clientY };
+      container.classList.add('dragging');
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('mousemove', (e) => {
+      // Coords display
+      if (coordsDisplay.classList.contains('visible')) {
+        const p = screenToMap(e.clientX, e.clientY);
+        if (p.x >= 0 && p.x <= MAP_SIZE && p.y >= 0 && p.y <= MAP_SIZE) {
+          const gameX = Math.round((p.x - 6250) * 16 - 216000);
+          const gameZ = Math.round((p.y - 6250) * 16 - 68000);
+          coordsValue.textContent = `(${gameX.toLocaleString('fr-FR')};${gameZ.toLocaleString('fr-FR')})`;
+        }
+      }
+      // Drag
+      if (!isDragging) return;
+      translateX += e.clientX - lastX;
+      translateY += e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      updateTransform();
+    });
+    window.addEventListener('mouseup', (e) => {
+      // Détection clic vs drag : si la souris a peu bougé, c'est un clic
+      if (mouseDownPos && rulerActive) {
+        const dx = e.clientX - mouseDownPos.x;
+        const dy = e.clientY - mouseDownPos.y;
+        if (dx * dx + dy * dy < 25) { // moins de 5px de mouvement
+          handleMapClick(e.clientX, e.clientY);
+        }
+      }
+      mouseDownPos = null;
+      isDragging = false;
+      container.classList.remove('dragging');
+    });
+    container.addEventListener('wheel', (e) => {
+      if (isUI(e.target)) return;
+      e.preventDefault();
+      const rect = container.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const zoomFactor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      const newScale = Math.max(getMinScale(), Math.min(MAX_SCALE, scale * zoomFactor));
+      const ratio = newScale / scale;
+      translateX = mouseX - (mouseX - translateX) * ratio;
+      translateY = mouseY - (mouseY - translateY) * ratio;
+      scale = newScale;
+      updateTransform();
+    }, { passive: false });
+    window.addEventListener('resize', () => {
+      const minS = getMinScale();
+      if (scale < minS) scale = minS;
+      updateTransform();
+    });
+
+    /* ===== Settings panel ===== */
+    const settingsToggle = document.getElementById('settings-toggle');
+    const settingsPanel = document.getElementById('settings-panel');
+    settingsToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      settingsPanel.classList.toggle('open');
+    });
+    document.addEventListener('click', (e) => {
+      if (!settingsEl.contains(e.target)) settingsPanel.classList.remove('open');
+    });
+
+    function setupGroup(ids, onChange) {
+      ids.forEach(id => {
+        document.getElementById(id).addEventListener('click', () => {
+          ids.forEach(other => document.getElementById(other).classList.toggle('active', other === id));
+          if (onChange) onChange(id);
+        });
+      });
+    }
+
+    /* Satellite */
+    const satSwitch = document.getElementById('toggle-satellite');
+    satSwitch.addEventListener('click', () => {
+      const on = satSwitch.classList.toggle('on');
+      satelliteImg.classList.toggle('hidden', !on);
+      localStorage.setItem('guoa-satellite', on ? '1' : '0');
+    });
+    /* Language */
+    setupGroup(['lang-en', 'lang-fr'], (id) => {
+      applyTranslations(id === 'lang-fr' ? 'fr' : 'en');
+      localStorage.setItem('guoa-lang', id);
+    });
+    /* Units */
+    let useImperial = false;
+    setupGroup(['units-metric', 'units-imperial'], (id) => {
+      useImperial = (id === 'units-imperial');
+      localStorage.setItem('guoa-units', id);
+      updateRulerDisplay();
+    });
+    /* Marker size */
+    const markerSizeSlider = document.getElementById('marker-size');
+    const markerSizeValue = document.getElementById('marker-size-value');
+    function applyMarkerSize(value) {
+      const size = parseFloat(value) || 0.75;
+      document.documentElement.style.setProperty('--marker-icon-size', size + 'rem');
+      markerSizeValue.textContent = Math.round((size / 0.75) * 100) + '%';
+      localStorage.setItem('guoa-marker-size', size.toString());
+    }
+    markerSizeSlider.addEventListener('input', () => applyMarkerSize(markerSizeSlider.value));
+    /* Coords switch */
+    const coordsSwitch = document.getElementById('toggle-coords');
+    coordsSwitch.addEventListener('click', () => {
+      const on = coordsSwitch.classList.toggle('on');
+      coordsDisplay.classList.toggle('visible', on);
+      localStorage.setItem('guoa-coords', on ? '1' : '0');
+    });
+    /* Fullscreen */
+    const fsSwitch = document.getElementById('toggle-fullscreen');
+    fsSwitch.addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+      else document.exitFullscreen();
+    });
+    document.addEventListener('fullscreenchange', () => {
+      fsSwitch.classList.toggle('on', !!document.fullscreenElement);
+    });
+    /* Reset view */
+    document.getElementById('btn-reset').addEventListener('click', resetView);
+
+    /* ===== Hide UI ===== */
+    const uiOverlay = document.getElementById('ui-overlay');
+    const notification = document.getElementById('notification');
+    let notifTimer = null;
+    function showNotification(text) {
+      notification.textContent = text;
+      notification.classList.add('show');
+      clearTimeout(notifTimer);
+      notifTimer = setTimeout(() => notification.classList.remove('show'), 2500);
+    }
+    function toggleUI() {
+      const hidden = uiOverlay.classList.toggle('hidden');
+      if (hidden) showNotification(t('uiHidden'));
+      else notification.classList.remove('show');
+    }
+    document.getElementById('btn-hide-ui').addEventListener('click', toggleUI);
+    document.addEventListener('keydown', (e) => {
+      if (document.activeElement.tagName === 'INPUT' ||
+          document.activeElement.tagName === 'TEXTAREA' ||
+          document.activeElement.tagName === 'SELECT') return;
+      if (e.key === 'h' || e.key === 'H') toggleUI();
+      else if (e.key === 'm' || e.key === 'M') setSidebarOpen(sidebar.classList.contains('hidden'));
+      else if (e.key === 'Escape' && rulerActive) closeRuler();
+      else if (e.key === 'Backspace' && rulerActive) { e.preventDefault(); rulerUndo(); }
+    });
+
+    /* ===== RULER TOOL ===== */
+    const btnRuler = document.getElementById('btn-ruler');
+    const rulerClose = document.getElementById('ruler-close');
+    const rulerPolyline = document.getElementById('measure-polyline');
+    const rulerPointsGroup = document.getElementById('measure-points');
+    const rulerPointsCount = document.getElementById('ruler-points-count');
+    const rulerLastSeg = document.getElementById('ruler-last-seg');
+    const rulerTotal = document.getElementById('ruler-total');
+    const rulerTime = document.getElementById('ruler-time');
+
+    let rulerActive = false;
+    let rulerPoints = []; // [{x, y}, ...]
+    let currentVehicle = 'truck';
+
+    function formatDistance(km) {
+      if (useImperial) {
+        const miles = km * 0.621371;
+        return miles < 1 ? `${(miles * 5280).toFixed(0)} ft` : `${miles.toFixed(2)} mi`;
+      } else {
+        return km < 1 ? `${(km * 1000).toFixed(0)} m` : `${km.toFixed(2)} km`;
+      }
+    }
+    function formatTime(km) {
+      const speed = VEHICLE_SPEEDS[currentVehicle];
+      const hours = km / speed;
+      const totalMin = Math.round(hours * 60);
+      if (totalMin < 60) return `~${totalMin} min`;
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      return `~${h}h ${m.toString().padStart(2, '0')}min`;
+    }
+    function distanceBetween(p1, p2) {
+      const dx = (p2.x - p1.x) * KM_PER_UNIT;
+      const dy = (p2.y - p1.y) * KM_PER_UNIT;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+    function totalDistance() {
+      let total = 0;
+      for (let i = 1; i < rulerPoints.length; i++) {
+        total += distanceBetween(rulerPoints[i - 1], rulerPoints[i]);
+      }
+      return total;
+    }
+
+    function updateRulerDisplay() {
+      rulerPointsCount.textContent = rulerPoints.length;
+      if (rulerPoints.length < 2) {
+        rulerLastSeg.textContent = '—';
+        rulerTotal.textContent = '—';
+        rulerTime.textContent = '—';
+      } else {
+        const last = distanceBetween(rulerPoints[rulerPoints.length - 2], rulerPoints[rulerPoints.length - 1]);
+        const total = totalDistance();
+        rulerLastSeg.textContent = formatDistance(last);
+        rulerTotal.textContent = formatDistance(total);
+        rulerTime.textContent = formatTime(total);
+      }
+    }
+
+    function renderRuler() {
+      const pointsStr = rulerPoints.map(p => `${p.x},${p.y}`).join(' ');
+      rulerPolyline.setAttribute('points', pointsStr);
+      rulerPointsGroup.innerHTML = '';
+      rulerPoints.forEach(p => {
+        const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        c.setAttribute('cx', p.x);
+        c.setAttribute('cy', p.y);
+        c.setAttribute('r', 8 / scale);
+        c.setAttribute('class', 'measure-point');
+        rulerPointsGroup.appendChild(c);
+      });
+      updateRulerDisplay();
+    }
+
+    function handleMapClick(clientX, clientY) {
+      const p = screenToMap(clientX, clientY);
+      if (p.x < 0 || p.x > MAP_SIZE || p.y < 0 || p.y > MAP_SIZE) return;
+      rulerPoints.push({ x: p.x, y: p.y });
+      renderRuler();
+    }
+    function rulerUndo() {
+      if (rulerPoints.length > 0) {
+        rulerPoints.pop();
+        renderRuler();
+      }
+    }
+    function rulerClear() {
+      rulerPoints = [];
+      renderRuler();
+    }
+    function openRuler() {
+      rulerActive = true;
+      btnRuler.classList.add('active');
+      container.classList.add('measuring');
+      rulerWindowEl.classList.add('visible');
+    }
+    function closeRuler() {
+      rulerActive = false;
+      btnRuler.classList.remove('active');
+      container.classList.remove('measuring');
+      rulerWindowEl.classList.remove('visible');
+      rulerClear();
+    }
+    btnRuler.addEventListener('click', () => {
+      if (rulerActive) closeRuler();
+      else openRuler();
+    });
+    rulerClose.addEventListener('click', closeRuler);
+    document.getElementById('ruler-undo').addEventListener('click', rulerUndo);
+    document.getElementById('ruler-clear').addEventListener('click', rulerClear);
+    setupGroup(['vehicle-truck', 'vehicle-car'], (id) => {
+      currentVehicle = (id === 'vehicle-car') ? 'car' : 'truck';
+      updateRulerDisplay();
+      localStorage.setItem('guoa-vehicle', currentVehicle);
+    });
+
+    /* Ruler window draggable */
+    const rulerHeader = document.getElementById('ruler-header');
+    let rulerDrag = null;
+    rulerHeader.addEventListener('mousedown', (e) => {
+      if (e.target.id === 'ruler-close') return;
+      const rect = rulerWindowEl.getBoundingClientRect();
+      rulerDrag = { offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top };
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!rulerDrag) return;
+      rulerWindowEl.style.left = (e.clientX - rulerDrag.offsetX) + 'px';
+      rulerWindowEl.style.top = (e.clientY - rulerDrag.offsetY) + 'px';
+      rulerWindowEl.style.transform = 'none';
+    });
+    window.addEventListener('mouseup', () => { rulerDrag = null; });
+
+    /* ===== Sidebar marqueurs ===== */
+    const sidebar = document.getElementById('sidebar');
+    const sidebarCloseBtn = document.getElementById('sidebar-close');
+    const markersBtn = document.getElementById('btn-markers');
+
+    const DEFAULT_MARKER_STATES = {
+      // Default v1 view:
+      // Counties OFF, Mobility basics ON, Places ON, POI OFF.
+      'county-lochburn': false, 'county-aelford': false,
+      'cities': true, 'villages': true, 'hamlets': true,
+      'roads': true, 'ferry-routes': true, 'ferry-ports': true,
+      'bridges-tunnels': false, 'airports': false,
+      'monuments': false, 'viewpoints': false, 'cinematic': false,
+      'gas-stations': false, 'rest-areas': false, 'repair-shops': false,
+      'garages': false, 'recruitment': false, 'truck-dealers': false, 'vtc-depots': false,
+      'businesses': false
+    };
+
+    const MARKER_DEFAULTS_VERSION = '2026-06-22-v1-defaults';
+    function resetMarkerPrefsIfNeeded() {
+      if (localStorage.getItem('guoa-marker-defaults-version') === MARKER_DEFAULTS_VERSION) return;
+      Object.keys(DEFAULT_MARKER_STATES).forEach(id => localStorage.removeItem('guoa-marker-' + id));
+      localStorage.setItem('guoa-marker-defaults-version', MARKER_DEFAULTS_VERSION);
+    }
+    resetMarkerPrefsIfNeeded();
+
+    function getMarkerState(id) {
+      const stored = localStorage.getItem('guoa-marker-' + id);
+      if (stored === null) return DEFAULT_MARKER_STATES[id] || false;
+      return stored === '1';
+    }
+    function setMarkerState(id, on) {
+      localStorage.setItem('guoa-marker-' + id, on ? '1' : '0');
+    }
+
+    const COUNTY_LAYER_ID = 'layer9';
+    const COUNTY_GROUP_MAP = {
+      'county-lochburn': 'g42',
+      'county-aelford': 'g84'
+    };
+
+    const MOBILITY_PARENT_LAYER_ID = 'layer5';
+    const MOBILITY_LAYER_MAP = {
+      // Only the actual road layers are controlled here.
+      // Bridges & tunnels are kept as future informational icons, not as SVG line layers.
+      'roads': ['layer10', 'layer6', 'layer4', 'layer12', 'layer3', 'layer2']
+    };
+
+    function setSvgElementVisible(element, visible) {
+      if (!element) return;
+      element.style.display = visible ? 'inline' : 'none';
+      element.setAttribute('display', visible ? 'inline' : 'none');
+      element.setAttribute('visibility', visible ? 'visible' : 'hidden');
+    }
+
+    function applyCountyVisibility() {
+      const svgDoc = roadsObj.contentDocument;
+      if (!svgDoc) return;
+
+      const countyLayer = svgDoc.getElementById(COUNTY_LAYER_ID);
+      if (!countyLayer) {
+        console.warn('SVG county layer not found:', COUNTY_LAYER_ID);
+        return;
+      }
+
+      const anyCountyVisible = Object.keys(COUNTY_GROUP_MAP).some(markerId => getMarkerState(markerId));
+      setSvgElementVisible(countyLayer, anyCountyVisible);
+
+      Object.entries(COUNTY_GROUP_MAP).forEach(([markerId, groupId]) => {
+        const group = svgDoc.getElementById(groupId);
+        if (!group) {
+          console.warn('SVG county group not found:', groupId);
+          return;
+        }
+        setSvgElementVisible(group, getMarkerState(markerId));
+      });
+    }
+
+    function applyMobilityVisibility() {
+      const svgDoc = roadsObj.contentDocument;
+      if (!svgDoc) return;
+
+      const parentLayer = svgDoc.getElementById(MOBILITY_PARENT_LAYER_ID);
+      const anyMobilityVisible = Object.keys(MOBILITY_LAYER_MAP).some(markerId => getMarkerState(markerId));
+      if (parentLayer) setSvgElementVisible(parentLayer, anyMobilityVisible);
+
+      Object.entries(MOBILITY_LAYER_MAP).forEach(([markerId, layerIds]) => {
+        layerIds.forEach(layerId => {
+          const layer = svgDoc.getElementById(layerId);
+          if (!layer) {
+            console.warn('SVG mobility layer not found:', layerId);
+            return;
+          }
+          setSvgElementVisible(layer, getMarkerState(markerId));
+        });
+      });
+    }
+
+    function applySvgLayerForMarker(markerId, visible) {
+      if (COUNTY_GROUP_MAP[markerId]) {
+        applyCountyVisibility();
+      }
+      if (MOBILITY_LAYER_MAP[markerId]) {
+        applyMobilityVisibility();
+      }
+    }
+
+    function applyAllSvgLayerStates() {
+      applyCountyVisibility();
+      applyMobilityVisibility();
+    }
+
+    function updateMasterSwitches() {
+      document.querySelectorAll('[data-master]').forEach(master => {
+        const catId = master.getAttribute('data-master');
+        const cat = document.querySelector(`.cat[data-cat="${catId}"]`);
+        if (!cat) return;
+        const leaves = cat.querySelectorAll('[data-marker-switch]');
+        const anyOn = Array.from(leaves).some(l => l.classList.contains('on'));
+        master.classList.toggle('on', anyOn);
+      });
+    }
+
+    function applyMarkerSwitch(id, on) {
+      const sw = document.querySelector(`[data-marker-switch="${id}"]`);
+      if (sw) sw.classList.toggle('on', on);
+      setMarkerState(id, on);
+      applySvgLayerForMarker(id, on);
+    }
+
+    // Init switches from stored or default state
+    document.querySelectorAll('[data-marker-switch]').forEach(sw => {
+      const id = sw.getAttribute('data-marker-switch');
+      if (getMarkerState(id)) sw.classList.add('on');
+    });
+    updateMasterSwitches();
+
+    // Individual marker row click toggles its switch
+    document.querySelectorAll('.marker-row').forEach(row => {
+      row.addEventListener('click', () => {
+        const id = row.getAttribute('data-marker');
+        const sw = row.querySelector('[data-marker-switch]');
+        applyMarkerSwitch(id, !sw.classList.contains('on'));
+        updateMasterSwitches();
+      });
+    });
+
+    // Master switch click: cascade toggle to all leaves
+    document.querySelectorAll('[data-master]').forEach(master => {
+      master.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const catId = master.getAttribute('data-master');
+        const cat = document.querySelector(`.cat[data-cat="${catId}"]`);
+        const leaves = cat.querySelectorAll('[data-marker-switch]');
+        const anyOn = Array.from(leaves).some(l => l.classList.contains('on'));
+        const newState = !anyOn;
+        leaves.forEach(l => {
+          applyMarkerSwitch(l.getAttribute('data-marker-switch'), newState);
+        });
+        updateMasterSwitches();
+      });
+    });
+
+    // Category collapse/expand (click anywhere on header except the switch)
+    document.querySelectorAll('.cat > .cat-header').forEach(header => {
+      header.addEventListener('click', (e) => {
+        if (e.target.closest('.switch-sm')) return;
+        header.parentElement.classList.toggle('collapsed');
+      });
+    });
+
+    // Sidebar open/close
+    function setSidebarOpen(open) {
+      sidebar.classList.toggle('hidden', !open);
+      markersBtn.classList.toggle('active', open);
+      localStorage.setItem('guoa-sidebar-open', open ? '1' : '0');
+    }
+    markersBtn.addEventListener('click', () => {
+      setSidebarOpen(sidebar.classList.contains('hidden'));
+    });
+    sidebarCloseBtn.addEventListener('click', () => setSidebarOpen(false));
+
+    // Dynamic position/size: sidebar follows the title width and only grows with its content.
+    function updateSidebarBounds() {
+      const titleRect = titleEl.getBoundingClientRect();
+      const hudRect = hudEl.getBoundingClientRect();
+      const spacing = 12;
+      const availableHeight = Math.max(180, hudRect.top - titleRect.bottom - spacing * 2);
+
+      sidebar.style.top = (titleRect.bottom + spacing) + 'px';
+      sidebar.style.bottom = 'auto';
+      sidebar.style.setProperty('--sidebar-width', titleRect.width + 'px');
+      sidebar.style.setProperty('--sidebar-max-height', availableHeight + 'px');
+    }
+    updateSidebarBounds();
+    window.addEventListener('resize', updateSidebarBounds);
+    window.addEventListener('load', updateSidebarBounds);
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(updateSidebarBounds).observe(titleEl);
+      new ResizeObserver(updateSidebarBounds).observe(hudEl);
+    }
+
+    /* ===== Restauration des préférences ===== */
+    function restorePrefs() {
+      if (localStorage.getItem('guoa-satellite') === '0') satSwitch.click();
+      const lang = localStorage.getItem('guoa-lang');
+      if (lang === 'lang-fr') document.getElementById('lang-fr').click();
+      else applyTranslations('en');
+      if (localStorage.getItem('guoa-units') === 'units-imperial') document.getElementById('units-imperial').click();
+      const storedMarkerSize = localStorage.getItem('guoa-marker-size') || markerSizeSlider.value;
+      markerSizeSlider.value = storedMarkerSize;
+      applyMarkerSize(storedMarkerSize);
+      if (localStorage.getItem('guoa-coords') === '1') coordsSwitch.click();
+      const vehicle = localStorage.getItem('guoa-vehicle');
+      if (vehicle === 'car') document.getElementById('vehicle-car').click();
+      const sidebarOpen = localStorage.getItem('guoa-sidebar-open') !== '0';
+      setSidebarOpen(sidebarOpen);
+    }
+    restorePrefs();
+  </script>
+</body>
+</html>
